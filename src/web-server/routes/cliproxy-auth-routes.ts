@@ -1,5 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { resolveEffectiveDrainOrder } from '../../cliproxy/accounts/drain-order';
+import {
+  resolvePoolStateWithProxyCooldowns,
+  type PoolState,
+} from '../../cliproxy/accounts/pool-state';
+import { readPoolRoutingSettings } from '../../commands/cliproxy/pool-state-renderer';
 
 import { createLogger } from '../../services/logging';
 import {
@@ -485,10 +490,30 @@ router.get('/accounts', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
+/** Per-account pool state exposed to dashboard clients (CodeNotch). */
+export interface AccountPoolState {
+  accountId: string;
+  state: PoolState['states'][number]['state'];
+  /** Epoch ms; absent when the proxy reports a cooldown without a retry time. */
+  cooldownUntil?: number;
+  cooldownSource?: PoolState['states'][number]['cooldownSource'];
+  pausedAt?: string;
+}
+
+export function toAccountPoolStates(pool: PoolState): AccountPoolState[] {
+  return pool.states.map((entry) => ({
+    accountId: entry.accountId,
+    state: entry.state,
+    cooldownUntil: entry.cooldownUntil,
+    cooldownSource: entry.cooldownSource,
+    pausedAt: entry.pausedAt,
+  }));
+}
+
 /**
  * GET /api/cliproxy/accounts/:provider - Get accounts for a specific provider
  */
-router.get('/accounts/:provider', (req: Request, res: Response): void => {
+router.get('/accounts/:provider', async (req: Request, res: Response): Promise<void> => {
   const { provider } = req.params;
 
   // Validate provider
@@ -509,7 +534,28 @@ router.get('/accounts/:provider', (req: Request, res: Response): void => {
           tier: account.tier,
         }))
     );
-    res.json({ provider, accounts, drainOrder: order.entries.map((entry) => entry.accountId) });
+    // Same per-account view as `ccs cliproxy quota` (available / cooling / paused),
+    // including live in-proxy 429 cooldowns. Optional: the list still answers if it fails.
+    let states: AccountPoolState[] | undefined;
+    try {
+      states = toAccountPoolStates(
+        await resolvePoolStateWithProxyCooldowns({
+          provider: provider as CLIProxyProvider,
+          settings: readPoolRoutingSettings(),
+          accounts,
+        })
+      );
+    } catch (error) {
+      logger.warn('accounts.pool_state.failed', 'Could not resolve pool state', {
+        err: error instanceof Error ? { message: error.message } : { message: String(error) },
+      });
+    }
+    res.json({
+      provider,
+      accounts,
+      drainOrder: order.entries.map((entry) => entry.accountId),
+      states,
+    });
   } catch (error) {
     respondInternalError(res, error, 'Failed to get provider accounts.');
   }

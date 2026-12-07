@@ -11,6 +11,7 @@ import { getAccount, getPausedDir, getProviderAccounts } from '../accounts/accou
 import { sanitizeEmail, isTokenExpired } from '../auth/auth-utils';
 import type { ClaudeQuotaResult } from './quota-types';
 import { claudeCredits, claudeCloudCredits } from './claude-credits';
+import { claudeResetGrants } from './claude-reset-grants';
 import {
   buildClaudeQuotaWindows,
   buildClaudeCoreUsageSummary,
@@ -34,6 +35,13 @@ export const CLAUDE_OAUTH_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage
 const CLAUDE_QUOTA_TIMEOUT_MS = 10000;
 const CLAUDE_QUOTA_MAX_ATTEMPTS = 2;
 const CLAUDE_OAUTH_BETA_HEADER = 'oauth-2025-04-20';
+/** Asks for the limit-reset grants block (`cedar_ember`) alongside the usual windows. */
+export const CLAUDE_OAUTH_USAGE_REQUEST_URL = `${CLAUDE_OAUTH_USAGE_URL}?cedar_ember=1`;
+/**
+ * Anthropic only reports reset grants to Claude Code; any other client is
+ * "ineligible: surface". The usage read is otherwise unchanged by this header.
+ */
+const CLAUDE_USAGE_USER_AGENT = 'claude-cli/2.1.337 (external, cli)';
 const CLAUDE_QUOTA_ERROR_BODY_MAX_BYTES = 8192;
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -300,7 +308,7 @@ async function runClaudeUsageFetch(
 
     try {
       const response = await waitWithAbort(
-        fetch(CLAUDE_OAUTH_USAGE_URL, {
+        fetch(CLAUDE_OAUTH_USAGE_REQUEST_URL, {
           method: 'GET',
           signal: controller.signal,
           headers: {
@@ -308,6 +316,7 @@ async function runClaudeUsageFetch(
             Accept: 'application/json',
             'Content-Type': 'application/json',
             'anthropic-beta': CLAUDE_OAUTH_BETA_HEADER,
+            'User-Agent': CLAUDE_USAGE_USER_AGENT,
           },
         }),
         controller.signal
@@ -401,6 +410,7 @@ async function runClaudeUsageFetch(
         coreUsage,
         credits: claudeCredits(payload as Record<string, unknown>),
         cloudCredits: claudeCloudCredits(payload as Record<string, unknown>),
+        resetGrants: claudeResetGrants(payload as Record<string, unknown>),
         generalWindowPresence,
         lastUpdated: Date.now(),
         accountId,

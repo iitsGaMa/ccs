@@ -6,6 +6,7 @@ import {
   getStartAuthNicknameError,
   getStartAuthUnsupportedReason,
   getStartUrlUnsupportedReason,
+  toAccountPoolStates,
 } from '../../../src/web-server/routes/cliproxy-auth-routes';
 
 describe('cliproxy-auth-routes start-url guard', () => {
@@ -176,5 +177,68 @@ describe('cliproxy-auth-routes reauth account targeting', () => {
     expect(getReauthAccountTarget('missing', existingAccounts)).toEqual({
       error: "Account 'missing' not found for this provider",
     });
+  });
+});
+
+describe('cliproxy-auth-routes pool states', () => {
+  it('exposes each account state without token file paths', () => {
+    const states = toAccountPoolStates({
+      provider: 'claude',
+      states: [
+        {
+          accountId: 'a@example.com',
+          tokenFile: 'claude-a.json',
+          isDefault: true,
+          state: 'available',
+        },
+        {
+          accountId: 'b@example.com',
+          tokenFile: 'claude-b.json',
+          isDefault: false,
+          state: 'cooling',
+          cooldownUntil: 1_800_000_000_000,
+          cooldownSource: 'proxy',
+        },
+        {
+          accountId: 'c@example.com',
+          tokenFile: 'claude-c.json',
+          isDefault: false,
+          state: 'paused',
+          pausedAt: '2026-12-05T13:55:00.000Z',
+        },
+      ],
+      drainOrder: { mode: 'manual', order: ['a@example.com', 'b@example.com'], hasDrift: false },
+      settings: {
+        poolEnabled: true,
+        strategy: 'fill-first',
+        sessionAffinityEnabled: true,
+        sessionAffinityTtl: '1h',
+      },
+    });
+
+    expect(states).toEqual([
+      {
+        accountId: 'a@example.com',
+        state: 'available',
+        cooldownUntil: undefined,
+        cooldownSource: undefined,
+        pausedAt: undefined,
+      },
+      {
+        accountId: 'b@example.com',
+        state: 'cooling',
+        cooldownUntil: 1_800_000_000_000,
+        cooldownSource: 'proxy',
+        pausedAt: undefined,
+      },
+      {
+        accountId: 'c@example.com',
+        state: 'paused',
+        cooldownUntil: undefined,
+        cooldownSource: undefined,
+        pausedAt: '2026-12-05T13:55:00.000Z',
+      },
+    ]);
+    expect(JSON.stringify(states)).not.toContain('tokenFile');
   });
 });

@@ -340,13 +340,14 @@ describe('Claude Quota Fetcher', () => {
       });
 
       global.fetch = mock((url: string, options?: RequestInit) => {
-        expect(url).toBe('https://api.anthropic.com/api/oauth/usage');
+        expect(url).toBe('https://api.anthropic.com/api/oauth/usage?cedar_ember=1');
         expect(options?.method).toBe('GET');
         expect(options?.headers).toMatchObject({
           Authorization: 'Bearer claude-token',
           Accept: 'application/json',
           'Content-Type': 'application/json',
           'anthropic-beta': 'oauth-2025-04-20',
+          'User-Agent': expect.stringMatching(/^claude-cli\//),
         });
 
         return Promise.resolve(

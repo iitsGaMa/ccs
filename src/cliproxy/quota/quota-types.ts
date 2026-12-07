@@ -175,6 +175,8 @@ export interface ClaudeQuotaResult extends QuotaErrorMetadata {
   plan?: { organizationType?: string; rateLimitTier?: string };
   credits?: import('./claude-credits').ClaudeCredits;
   cloudCredits?: ReturnType<typeof import('./claude-credits').claudeCloudCredits>;
+  /** Limit-reset grants (claude.ai "limit reset"), read-only. */
+  resetGrants?: import('./claude-reset-grants').ClaudeResetGrants;
   /** Whether fetch succeeded */
   success: boolean;
   /** Policy limit windows */
