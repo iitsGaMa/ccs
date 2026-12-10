@@ -134,6 +134,96 @@ export function moveTokenFromPaused(tokenFile: string): boolean {
 }
 
 /**
+ * Model prefix stored in an account's token file (CLIProxyAPI routes `<prefix>/<model>`
+ * to the credentials carrying it). null when the file has none or cannot be read.
+ */
+export function readAccountTokenPrefix(account: AccountInfo): string | null {
+  const prefix = readTokenObject(getAccountTokenPath(account))?.prefix;
+  return typeof prefix === 'string' && prefix.trim() ? prefix.trim() : null;
+}
+
+/**
+ * Keys that describe the OAuth grant itself rather than operator settings.
+ * Mirrors CLIProxyAPI's IsAuthTokenPayloadKey (sdk/cliproxy/auth/metadata_merge.go).
+ */
+const TOKEN_PAYLOAD_KEYS = new Set([
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'session_id',
+  'expired',
+  'last_refresh',
+  'expires_in',
+  'timestamp',
+  'token_type',
+  'user_code',
+  'verification_uri',
+  'verification_uri_complete',
+]);
+
+function readTokenObject(filePath: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keep a paused account paused after it is re-authenticated, without losing its
+ * operator settings.
+ *
+ * On re-login CLIProxyAPI merges the existing file's settings (prefix, priority,
+ * headers...) into the new token, but it only looks in auth/. A paused token lives
+ * in auth-paused/, so the new token lands in auth/ without them, the account becomes
+ * active again, and pausing it later overwrites the old file. This copies every
+ * non-token key the new token lacks from the paused file (the same rule as
+ * CLIProxyAPI's merge), stores the result in auth-paused/ and removes the new file
+ * from auth/.
+ *
+ * @returns true when the new token now sits in auth-paused/; false leaves files untouched
+ *          (except a temp file cleanup) so the caller can treat the account as active.
+ */
+export function adoptReauthenticatedPausedToken(
+  pausedTokenFile: string,
+  newTokenFile: string
+): boolean {
+  const pausedDir = getPausedDir();
+  const newTokenPath = path.join(getAuthDir(), newTokenFile);
+  const oldPausedPath = path.join(pausedDir, pausedTokenFile);
+  const targetPath = path.join(pausedDir, newTokenFile);
+  const tempPath = `${targetPath}.${process.pid}.tmp`;
+
+  const fresh = fs.existsSync(newTokenPath) ? readTokenObject(newTokenPath) : null;
+  if (!fresh) {
+    return false;
+  }
+  const previous = fs.existsSync(oldPausedPath) ? readTokenObject(oldPausedPath) : null;
+
+  try {
+    for (const [key, value] of Object.entries(previous ?? {})) {
+      if (!TOKEN_PAYLOAD_KEYS.has(key.trim().toLowerCase()) && !(key in fresh)) {
+        fresh[key] = value;
+      }
+    }
+    fs.mkdirSync(pausedDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tempPath, JSON.stringify(fresh, null, 2), { mode: 0o600 });
+    fs.renameSync(tempPath, targetPath);
+    fs.unlinkSync(newTokenPath);
+    if (pausedTokenFile !== newTokenFile && fs.existsSync(oldPausedPath)) {
+      fs.unlinkSync(oldPausedPath);
+    }
+    return true;
+  } catch {
+    fs.rmSync(tempPath, { force: true });
+    return false;
+  }
+}
+
+/**
  * Delete token file from both auth and paused directories
  * Idempotent
  */

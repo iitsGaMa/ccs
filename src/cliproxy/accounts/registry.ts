@@ -24,6 +24,7 @@ import {
   moveTokenFromPaused,
   deleteTokenFile,
   listRecoverableTokenFiles,
+  adoptReauthenticatedPausedToken,
 } from './token-file-ops';
 import { buildEmailBackedAccountId, buildEmailBackedNickname } from './email-account-identity';
 
@@ -638,6 +639,11 @@ export function registerAccount(
 
     const isFirstAccount = Object.keys(providerAccounts.accounts).length === 0;
     const existingAccount = providerAccounts.accounts[accountId];
+    // Re-authenticating a paused account refreshes its credentials only: it stays
+    // paused and keeps its operator settings (prefix, priority...).
+    const staysPaused =
+      !!existingAccount?.paused &&
+      adoptReauthenticatedPausedToken(existingAccount.tokenFile, tokenFile);
     const accountMeta: Omit<AccountInfo, 'id' | 'provider' | 'isDefault'> = {
       email,
       nickname: accountNickname,
@@ -645,6 +651,7 @@ export function registerAccount(
       createdAt: existingAccount?.createdAt || new Date().toISOString(),
       lastUsedAt: new Date().toISOString(),
       tier: existingAccount?.tier,
+      ...(staysPaused ? { paused: true, pausedAt: existingAccount?.pausedAt } : {}),
     };
 
     if (provider === 'agy' && projectId) {

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { resolveEffectiveDrainOrder } from '../../cliproxy/accounts/drain-order';
+import { readAccountTokenPrefix } from '../../cliproxy/accounts/token-file-ops';
 import {
   resolvePoolStateWithProxyCooldowns,
   type PoolState,
@@ -552,7 +553,11 @@ router.get('/accounts/:provider', async (req: Request, res: Response): Promise<v
     }
     res.json({
       provider,
-      accounts,
+      // prefix: the model prefix routing to this account (null = reachable only unprefixed).
+      accounts: accounts.map((account) => ({
+        ...account,
+        prefix: readAccountTokenPrefix(account),
+      })),
       drainOrder: order.entries.map((entry) => entry.accountId),
       states,
     });
